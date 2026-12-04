@@ -40,6 +40,14 @@ dist-ssr
 .bun/*
 # 本地截图 / 本地笔记（不进仓库）
 _shots/
+_archive/
+_backups/
+_tmp/
 接手文档*.md
+交接文档*.md
+HANDOVER*.md
 review-*.md
+*.bak-*
+# 内部工作约定（只留本地；仓库给别人的部分只看上游公开文档）
+AGENTS.md
 
