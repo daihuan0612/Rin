@@ -77,7 +77,7 @@ export const initContainerMiddleware = createMiddleware<{
             return createJWT(secret);
         }));
 
-        // ⚠️ GitHub OAuth 已整套删除（用户要求「完全删掉，后台设置里也别看到」）：
+        // ⚠️ GitHub OAuth 已整套删除（后台设置里也没有入口）：
         // 不再初始化 oauth2、也不再往 context 里塞。真要恢复，需要同时恢复
         // utils/oauth.ts、user.ts 的两条路由、auth.ts 的 status 字段和前端登录入口。
 

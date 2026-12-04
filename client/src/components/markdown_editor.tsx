@@ -15,7 +15,7 @@ import { parseVideoUrl } from "../utils/video-embed";
 import { Markdown } from "./markdown";
 
 // 用本地已安装的 monaco-editor，不让 @monaco-editor/react 去 cdn.jsdelivr.net 下载。
-// 原来那套默认行为在连不上 jsdelivr 的网络里会让编辑区永远停在 "Loading..."（本机就是这样），
+// 原来那套默认行为在连不上 jsdelivr 的网络里会让编辑区永远停在 "Loading..."，
 // 而这个文件本来就 `import ... from 'monaco-editor'`，整包早就在 bundle 里了 —— 换成本地这份不增加体积。
 loader.config({ monaco });
 

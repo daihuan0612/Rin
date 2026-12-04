@@ -83,8 +83,8 @@ export function stripImageUrlMetadata(url?: string | null) {
  *
  * 背景：iPhone Safari 里这些图全变成破图小问号，电脑 Chrome 却正常。
  * 查下来图床本身没毛病（200 / image/jpeg / 证书链完整），
- * 差别是**手机那条网络连不到那个第三方域名**（本机 WebKit 也一样取不到，
- * 同一台机器上 Chromium 却能取到）。样式上怎么改都不可能把图变出来。
+ * 差别是**手机那条网络连不到那个第三方域名**（同机 WebKit 取不到、
+ * Chromium 却能取到这样的差异也能复现）。样式上怎么改都不可能把图变出来。
  *
  * 办法：让服务端去取，浏览器只连本站域名（`/api/img-proxy`）。
  * ⚠️ 白名单来自 `@rin/api`，跟后端 `server/src/services/image-proxy.ts` 用的是**同一份常量**，
