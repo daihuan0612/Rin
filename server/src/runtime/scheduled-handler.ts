@@ -29,10 +29,16 @@ export async function handleScheduled(
   /**
    * cron 为空的场合（本地 `--test-scheduled`、某些运行时不带 ScheduledController）
    * 两条都跑 —— 宁可多跑一次，也别让功能在本地看起来"从不工作"。
+   *
+   * ⚠️ 不认识表达式时也两条都跑，而不是一条都不跑：万一有人把 wrangler.toml 改成了别的
+   * 表达式（比如只剩每 30 分钟一次的那条），"静默全不跑"会让友链和 RSS 一起停摆，
+   * 比多跑一轮糟得多。
+   * 表达式定义在 cli/src/tasks/deploy-cf.ts（CRON_CONTENT / CRON_LINK_HEALTH），改要一起改。
    */
   const cron = controller?.cron ?? "";
-  const runsContent = !cron || cron === CONTENT_CRON;
-  const runsLinkHealth = !cron || cron === LINK_HEALTH_CRON;
+  const known = cron === CONTENT_CRON || cron === LINK_HEALTH_CRON;
+  const runsContent = !cron || !known || cron === CONTENT_CRON;
+  const runsLinkHealth = !cron || !known || cron === LINK_HEALTH_CRON;
 
   if (runsContent) {
     const { friendCrontab } = await import("../services/friends");

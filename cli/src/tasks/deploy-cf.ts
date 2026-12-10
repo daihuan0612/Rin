@@ -89,12 +89,27 @@ export function buildR2BucketInfo(r2BucketName: string, accountId: string): R2Bu
   };
 }
 
+/**
+ * 两条 cron 表达式，用途不同，**不要合并成一条**：
+ *   - 内容：友链抓取 + RSS 生成（每个友链一次 fetch，很吃 subrequest）
+ *   - 外链体检：索引正文 + 探一小批链接
+ *
+ * Cloudflare Workers **免费版每次 invocation 只有 50 个 subrequest**，
+ * 两件事混在同一次调用里会触顶，而触顶抛出的异常会被外链探测误读成"连不上"。
+ * 拆成两条 = 两次独立 invocation = 各用各的额度。
+ *
+ * ⚠️ 改这里必须同步改 `server/src/runtime/scheduled-handler.ts` 里的同名字面量 ——
+ * 那边靠 `controller.cron` 和这两个字符串对比来分流，失配就会导致外链检测永远不跑。
+ */
+export const CRON_CONTENT = "*/20 * * * *";
+export const CRON_LINK_HEALTH = "7,37 * * * *";
+
 export function buildWranglerTriggersConfig(preview = false) {
   return preview
     ? ""
     : stripIndent(`
         [triggers]
-        crons = ["*/20 * * * *"]
+        crons = ["${CRON_CONTENT}", "${CRON_LINK_HEALTH}"]
       `);
 }
 

@@ -46,7 +46,7 @@ run_worker_first = true
 not_found_handling = "single-page-application"
 
 [triggers]
-crons = ["*/20 * * * *"]
+crons = ["*/20 * * * *", "7,37 * * * *"]
 
 [vars]
 S3_FOLDER = "${env.S3_FOLDER || "images/"}"

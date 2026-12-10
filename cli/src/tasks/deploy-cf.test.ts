@@ -4,6 +4,8 @@ import {
   buildWranglerQueueConfig,
   buildWranglerTriggersConfig,
   collectWorkerSecrets,
+  CRON_CONTENT,
+  CRON_LINK_HEALTH,
 } from "./deploy-cf";
 
 describe("collectWorkerSecrets", () => {
@@ -50,7 +52,14 @@ describe("buildWranglerTriggersConfig", () => {
 
   it("includes cron triggers for production deploys", () => {
     expect(buildWranglerTriggersConfig(false)).toContain("[triggers]");
-    expect(buildWranglerTriggersConfig(false)).toContain('crons = ["*/20 * * * *"]');
+    expect(buildWranglerTriggersConfig(false)).toContain('crons = ["*/20 * * * *", "7,37 * * * *"]');
+  });
+
+  it("keeps the content and link-health crons on separate triggers", () => {
+    // 合成一条会让友链抓取和外链探测抢同一次 invocation 的 50 个 subrequest 额度
+    expect(buildWranglerTriggersConfig(false)).toContain("*/20 * * * *");
+    expect(buildWranglerTriggersConfig(false)).toContain("7,37 * * * *");
+    expect(CRON_CONTENT).not.toBe(CRON_LINK_HEALTH);
   });
 });
 
