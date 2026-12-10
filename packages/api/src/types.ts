@@ -354,12 +354,44 @@ export interface UploadResponse {
   url: string;
 }
 
+/** 一张图被人用在哪儿了 —— 图片库靠它回答"这张是干什么的" */
+export type StorageImageUsageType =
+  | "feed"
+  | "moment"
+  | "comment"
+  | "user_avatar"
+  | "site_avatar"
+  | "friend_avatar"
+  | "other";
+
+export interface StorageImageUsage {
+  type: StorageImageUsageType;
+  /** 引用它的那一行的 id（头像就是那个用户的 id）；说不清时为 null */
+  id: number | null;
+  /** 直接显示给人看：文章标题 / 用户名 / 站点名 */
+  label: string;
+  /** 只在草稿里出现（还没发布） */
+  draft?: boolean;
+}
+
 export interface StorageImageItem {
   key: string;
   fileName: string;
   size: number;
   uploaded: string;
   url: string;
+  /**
+   * 谁传的。来自对象存储的自定义元数据，只有 2026-12 之后的上传才有；
+   * 更早的图一律是 null（对象存储当初没记，也追不回来）。
+   */
+  uploader: { id: number; username: string } | null;
+  /**
+   * 引用它的地方。空数组 = 没人用 —— 也就是"怎么会突然多出来一张"的那种图。
+   * 这是反推出来的，对老图同样有效（不依赖上传时记录）。
+   */
+  usage: StorageImageUsage[];
+  /** 上传时声明的用途。只有 2026-12 之后的上传才有，老图是空串 */
+  purpose?: "avatar" | "feed" | "other" | "";
 }
 
 export interface StorageListResponse {

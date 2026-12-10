@@ -1,8 +1,11 @@
+import { inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppContext } from "../core/hono-types";
 import { profileAsync } from "../core/server-timing";
+import { users } from "../db/schema";
 import { getStorageObject, getStoragePublicUrl, putStorageObject, resolveStorageTarget } from "../utils/storage";
 import { sweepOrphanImages } from "../utils/feed-images";
+import { collectImageUsages, toImageFileName } from "../utils/image-usage";
 import { createS3Client, deleteObject as deleteS3Object, listObjects as listS3Objects } from "../utils/s3";
 
 function buf2hex(buffer: ArrayBuffer) {
@@ -22,6 +25,22 @@ function buf2hex(buffer: ArrayBuffer) {
 const ALLOWED_IMAGE_EXT = /^(jpe?g|png|gif|webp|avif|ico)$/i;
 /** 免费额度下别让一个人把 R2/S3 写满 */
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/**
+ * 上传用途。前端在发请求时说明白（头像 / 文章配图 / 其它），写进对象元数据，
+ * 图片库就能直接标注"这张是干什么的"。
+ *
+ * 为什么必须记：R2 对象天生不带"谁传的、做什么用"，一旦发生"我图片库里怎么多出来一张图"，
+ * 光看文件名（一串 sha1）根本追不出来。记了之后，新图就能一眼看到上传者和用途。
+ */
+const UPLOAD_PURPOSES = ['avatar', 'feed', 'other'] as const;
+type UploadPurpose = (typeof UPLOAD_PURPOSES)[number];
+
+function normalizeUploadPurpose(value: unknown): UploadPurpose {
+    return typeof value === 'string' && (UPLOAD_PURPOSES as readonly string[]).includes(value)
+        ? (value as UploadPurpose)
+        : 'other';
+}
 
 export function StorageService(): Hono {
     const app = new Hono();
@@ -68,9 +87,18 @@ export function StorageService(): Hono {
         ));
         const hash = buf2hex(hashArray);
         const hashkey = `${hash}.${suffix}`;
+        // 上传者与用途一起写进对象元数据，供图片库标注
+        const purpose = normalizeUploadPurpose(body.purpose);
 
         try {
-            const result = await profileAsync(c, 'storage_put', () => putStorageObject(env, hashkey, file, declaredType || 'application/octet-stream', new URL(c.req.url).origin));
+            const result = await profileAsync(c, 'storage_put', () => putStorageObject(
+                env,
+                hashkey,
+                file,
+                declaredType || 'application/octet-stream',
+                new URL(c.req.url).origin,
+                { uploader: String(uid), purpose },
+            ));
             return c.json({ url: result.url });
         } catch (e: any) {
             console.error(e.message);
@@ -88,56 +116,103 @@ export function StorageService(): Hono {
         }
 
         const env = c.get('env');
+        const db = c.get('db');
         const target = resolveStorageTarget(env);
         const folder = target.folder;
         const baseUrl = new URL(c.req.url).origin;
 
         try {
+            // 一次扫描算出"每张图被谁用着"。固定几次查询，与图片数量无关 ——
+            // 免费版 Workers 的 CPU 预算撑不起"每张图各查 7 次库"。
+            const usages = await profileAsync(c, 'storage_usages', () => collectImageUsages(db));
+
+            const uploaderIds = new Set<number>();
+            const decorate = (obj: {
+                key: string;
+                size: number;
+                uploaded: Date;
+                metadata?: Record<string, string>;
+            }) => {
+                const rawUploader = obj.metadata?.uploader ?? '';
+                const uploaderId = Number.parseInt(rawUploader, 10);
+                const known = Number.isFinite(uploaderId) && uploaderId > 0;
+                if (known) uploaderIds.add(uploaderId);
+                return {
+                    key: obj.key,
+                    fileName: obj.key.replace(folder, ''),
+                    size: obj.size,
+                    uploaded: obj.uploaded.toISOString(),
+                    url: getStoragePublicUrl(env, obj.key, baseUrl),
+                    uploaderId: known ? uploaderId : null,
+                    purpose: obj.metadata?.purpose ?? '',
+                    usage: usages.get(toImageFileName(obj.key)) ?? [],
+                };
+            };
+
+            const imageExts = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico'];
+            const isImage = (key: string) => imageExts.some(ext => key.toLowerCase().endsWith(ext));
+
+            let objects: Array<{ key: string; size: number; uploaded: Date; metadata?: Record<string, string> }> = [];
             if (env.R2_BUCKET) {
-                let objects: Array<{ key: string; size: number; uploaded: Date }> = [];
                 let cursor: string | undefined;
                 do {
-                    const list = await env.R2_BUCKET.list({ prefix: folder, cursor, limit: 1000 });
+                    // include customMetadata：上传时记下的 uploader / purpose 就在这儿
+                    const list = await env.R2_BUCKET.list({
+                        prefix: folder,
+                        cursor,
+                        limit: 1000,
+                        include: ['customMetadata'],
+                    });
                     for (const obj of list.objects) {
-                        objects.push({ key: obj.key, size: obj.size, uploaded: obj.uploaded });
+                        objects.push({
+                            key: obj.key,
+                            size: obj.size,
+                            uploaded: obj.uploaded,
+                            metadata: obj.customMetadata,
+                        });
                     }
                     cursor = list.truncated ? list.cursor : undefined;
                 } while (cursor);
-
-                // Filter to only image files
-                const imageExts = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico'];
-                objects = objects.filter(obj => imageExts.some(ext => obj.key.toLowerCase().endsWith(ext)));
-
-                const sorted = objects.sort((a, b) => b.uploaded.getTime() - a.uploaded.getTime());
-
-                return c.json({
-                    items: sorted.map(obj => ({
-                        key: obj.key,
-                        fileName: obj.key.replace(folder, ''),
-                        size: obj.size,
-                        uploaded: obj.uploaded.toISOString(),
-                        url: getStoragePublicUrl(env, obj.key, baseUrl),
-                    })),
-                    total: sorted.length,
-                });
             } else {
                 const client = createS3Client(env);
-                const objects = await listS3Objects(client, env, folder);
-                const imageExts = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico'];
-                const images = objects.filter(obj => imageExts.some(ext => obj.key.toLowerCase().endsWith(ext)));
-                const sorted = images.sort((a, b) => b.lastModified.getTime() - a.lastModified.getTime());
-
-                return c.json({
-                    items: sorted.map(obj => ({
-                        key: obj.key,
-                        fileName: obj.key.replace(folder, ''),
-                        size: obj.size,
-                        uploaded: obj.lastModified.toISOString(),
-                        url: getStoragePublicUrl(env, obj.key, baseUrl),
-                    })),
-                    total: sorted.length,
-                });
+                const s3Objects = await listS3Objects(client, env, folder);
+                objects = s3Objects.map(obj => ({
+                    key: obj.key,
+                    size: obj.size,
+                    uploaded: obj.lastModified,
+                }));
             }
+
+            const decorated = objects
+                .filter(obj => isImage(obj.key))
+                .sort((a, b) => b.uploaded.getTime() - a.uploaded.getTime())
+                .map(decorate);
+
+            // 上传者姓名一次查完；没有元数据的老图这里是空集合
+            const names = new Map<number, string>();
+            if (uploaderIds.size > 0) {
+                const rows = await db
+                    .select({ id: users.id, username: users.username })
+                    .from(users)
+                    .where(inArray(users.id, [...uploaderIds]));
+                for (const row of rows) names.set(row.id, row.username);
+            }
+
+            return c.json({
+                items: decorated.map(item => ({
+                    key: item.key,
+                    fileName: item.fileName,
+                    size: item.size,
+                    uploaded: item.uploaded,
+                    url: item.url,
+                    purpose: item.purpose,
+                    uploader: item.uploaderId
+                        ? { id: item.uploaderId, username: names.get(item.uploaderId) || `#${item.uploaderId}` }
+                        : null,
+                    usage: item.usage,
+                })),
+                total: decorated.length,
+            });
         } catch (e: any) {
             console.error("Storage list failed:", e.message);
             return c.text(e.message, 500);

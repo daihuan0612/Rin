@@ -751,11 +751,20 @@ class StorageAPI {
   constructor(private http: HttpClient) {}
 
   // POST /api/storage
-  async upload(file: File, key?: string): Promise<ApiResponse<UploadResponse>> {
+  /**
+   * `purpose` 会写进对象元数据，图片库里靠它标注"这张是干什么用的"。
+   * 老图没有这段元数据，只能靠引用反推。
+   */
+  async upload(
+    file: File,
+    key?: string,
+    purpose?: "avatar" | "feed" | "other",
+  ): Promise<ApiResponse<UploadResponse>> {
     const formData = new FormData();
     formData.append("file", file);
     if (key) formData.append("key", key);
-    
+    if (purpose) formData.append("purpose", purpose);
+
     return this.http.post<UploadResponse>("/api/storage", formData);
   }
 

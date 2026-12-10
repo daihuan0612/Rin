@@ -107,7 +107,8 @@ export function MarkdownEditor({ content, setContent, placeholder = "> Write you
     showAlert: (msg: string) => void,
   ) {
     try {
-      const result = await uploadImageFile(file);
+      // 编辑器里插的图 = 文章配图，图片库据此标注
+      const result = await uploadImageFile(file, "feed");
       const editorInstance = editorRef.current;
       if (!editorInstance) return;
       editorInstance.executeEdits(undefined, [{

@@ -158,23 +158,33 @@ export async function putStorageObject(
   body: Blob | ArrayBuffer | Uint8Array | string,
   contentType?: string,
   baseUrl?: string,
+  metadata?: Record<string, string>,
 ) {
   const target = resolveStorageTarget(env);
   const storageKey = path_join(target.folder, key);
 
-  return putStorageObjectAtKey(env, storageKey, body, contentType, baseUrl);
+  return putStorageObjectAtKey(env, storageKey, body, contentType, baseUrl, metadata);
 }
 
+/**
+ * 写一个存储对象。
+ *
+ * `metadata` 只落在 R2 的自定义元数据上（用来记"谁传的 / 干什么用"）。
+ * S3 分支没有接这个参数：本项目线上用的是 R2，S3 只是兼容路径；
+ * 真要接，得给 `putS3Object` 加 `Metadata` 参数，不能只在这里传。
+ */
 export async function putStorageObjectAtKey(
   env: Env,
   storageKey: string,
   body: Blob | ArrayBuffer | Uint8Array | string,
   contentType?: string,
   baseUrl?: string,
+  metadata?: Record<string, string>,
 ) {
   if (env.R2_BUCKET) {
     await env.R2_BUCKET.put(storageKey, body, {
       httpMetadata: contentType ? { contentType } : undefined,
+      customMetadata: metadata,
     });
   } else {
     const client = createS3Client(env);

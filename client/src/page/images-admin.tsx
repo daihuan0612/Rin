@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ReactLoading from "react-loading";
 import { client } from "../app/runtime";
-import type { StorageImageItem } from "@rin/api";
+import type { StorageImageItem, StorageImageUsage } from "@rin/api";
 
 function ImagePreviewModal({ item, onClose }: { item: StorageImageItem; onClose: () => void }) {
   const { t } = useTranslation();
@@ -26,7 +26,28 @@ function ImagePreviewModal({ item, onClose }: { item: StorageImageItem; onClose:
             <p className="truncate text-sm font-medium t-primary" title={item.fileName}>{item.fileName}</p>
             <p className="mt-0.5 text-xs t-secondary">
               {new Date(item.uploaded).toLocaleString()} · {formatSize(item.size)}
+              {item.uploader ? ` · ${t("images.admin.uploaded_by", { name: item.uploader.username })}` : ""}
             </p>
+            <div className="mt-1.5">
+              {(() => {
+                const badge = summarizeUsage((key, options) => String(t(key, options)), item.usage);
+                return (
+                  <span className={`inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${badge.className}`}>
+                    <i className={`${badge.icon} text-[10px]`} aria-hidden="true" />
+                    <span className="truncate">{badge.text}</span>
+                  </span>
+                );
+              })()}
+            </div>
+            {item.usage.length > 0 ? (
+              <ul className="mt-1.5 space-y-0.5">
+                {item.usage.slice(0, 6).map((usage, index) => (
+                  <li key={`${usage.type}-${usage.id ?? "x"}-${index}`} className="truncate text-[11px] text-neutral-400">
+                    {usage.label}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
           <div className="ml-4 flex items-center gap-2">
             <button
@@ -55,6 +76,106 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/**
+ * 图片库的筛选口径。
+ *
+ * 加这一层是因为"图片库里怎么突然多出来一张"没法靠文件名（一串 sha1）判断 ——
+ * 只有把"它是谁的头像 / 哪篇文章的配图 / 根本没人用"摆出来，才看得懂。
+ */
+const STORAGE_SCOPES = ["all", "used", "avatar", "feed", "unused"] as const;
+type StorageScope = (typeof STORAGE_SCOPES)[number];
+
+function matchesScope(item: StorageImageItem, scope: StorageScope): boolean {
+  switch (scope) {
+    case "used":
+      return item.usage.length > 0;
+    case "unused":
+      return item.usage.length === 0;
+    case "avatar":
+      return item.usage.some(u => u.type === "user_avatar" || u.type === "site_avatar" || u.type === "friend_avatar");
+    case "feed":
+      return item.usage.some(u => u.type === "feed" || u.type === "moment" || u.type === "comment");
+    default:
+      return true;
+  }
+}
+
+type UsageBadge = {
+  icon: string;
+  text: string;
+  className: string;
+};
+
+/**
+ * 把引用列表压成一条人话标签。
+ * 一个人把截图当头像上传，是最常见的"来路不明"来源 —— 所以头像排在最前面认。
+ */
+function summarizeUsage(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  usage: StorageImageUsage[],
+): UsageBadge {
+  if (usage.length === 0) {
+    return {
+      icon: "ri-question-line",
+      text: t("images.admin.usage_unused"),
+      className: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300",
+    };
+  }
+
+  const avatar = usage.find(u => u.type === "user_avatar");
+  if (avatar) {
+    return {
+      icon: "ri-user-line",
+      text: t("images.admin.usage_user_avatar", { name: avatar.label }),
+      className: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+    };
+  }
+
+  const siteAvatar = usage.find(u => u.type === "site_avatar");
+  if (siteAvatar) {
+    return {
+      icon: "ri-image-circle-line",
+      text: t("images.admin.usage_site_avatar"),
+      className: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+    };
+  }
+
+  const friendAvatar = usage.find(u => u.type === "friend_avatar");
+  if (friendAvatar) {
+    return {
+      icon: "ri-links-line",
+      text: t("images.admin.usage_friend_avatar", { name: friendAvatar.label }),
+      className: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
+    };
+  }
+
+  const feed = usage.find(u => u.type === "feed");
+  if (feed) {
+    return {
+      icon: "ri-article-line",
+      text: feed.draft
+        ? t("images.admin.usage_feed_draft", { title: feed.label })
+        : t("images.admin.usage_feed", { title: feed.label }),
+      className: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+    };
+  }
+
+  const moment = usage.find(u => u.type === "moment");
+  if (moment) {
+    return {
+      icon: "ri-chat-quote-line",
+      text: t("images.admin.usage_moment"),
+      className: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+    };
+  }
+
+  return {
+    icon: "ri-chat-3-line",
+    text: t("images.admin.usage_comment"),
+    className: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
+  };
+}
+
 export function ImagesAdminPage() {
   const { t } = useTranslation();
   const [images, setImages] = useState<StorageImageItem[]>([]);
@@ -65,6 +186,14 @@ export function ImagesAdminPage() {
   const [preview, setPreview] = useState<StorageImageItem | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [cleaning, setCleaning] = useState(false);
+  const [scope, setScope] = useState<StorageScope>("all");
+
+  const filtered = useMemo(
+    () => images.filter(img => matchesScope(img, scope)),
+    [images, scope],
+  );
+
+  const unusedCount = useMemo(() => images.filter(img => img.usage.length === 0).length, [images]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -145,10 +274,10 @@ export function ImagesAdminPage() {
   };
 
   const selectAll = () => {
-    if (selected.size === images.length) {
+    if (selected.size === filtered.length && filtered.length > 0) {
       setSelected(new Set());
     } else {
-      setSelected(new Set(images.map(img => img.key)));
+      setSelected(new Set(filtered.map(img => img.key)));
     }
   };
 
@@ -182,9 +311,14 @@ export function ImagesAdminPage() {
         </div>
       )}
 
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm t-secondary">
           {t("images.admin.total", { count: images.length })}
+          {unusedCount > 0 ? (
+            <span className="ml-2 text-amber-600 dark:text-amber-400">
+              {t("images.admin.unused_hint", { count: unusedCount })}
+            </span>
+          ) : null}
         </p>
         <div className="flex items-center gap-3">
           <button
@@ -200,7 +334,7 @@ export function ImagesAdminPage() {
             onClick={selectAll}
             className="rounded-lg border border-black/10 px-3 py-1.5 text-xs font-medium t-primary transition-colors hover:bg-neutral-100 dark:border-white/10 dark:hover:bg-white/5"
           >
-            {selected.size === images.length ? t("images.admin.deselect_all") : t("images.admin.select_all")}
+            {selected.size === filtered.length && filtered.length > 0 ? t("images.admin.deselect_all") : t("images.admin.select_all")}
           </button>
           {selected.size > 0 && (
             <button
@@ -213,14 +347,42 @@ export function ImagesAdminPage() {
         </div>
       </div>
 
-      {images.length === 0 ? (
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {STORAGE_SCOPES.map(item => {
+          const count =
+            item === "all"
+              ? images.length
+              : images.filter(img => matchesScope(img, item)).length;
+          const active = scope === item;
+          return (
+            <button
+              key={item}
+              onClick={() => setScope(item)}
+              className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                active
+                  ? "bg-theme text-white"
+                  : "border border-black/10 t-primary hover:bg-neutral-100 dark:border-white/10 dark:hover:bg-white/5"
+              }`}
+            >
+              {t(`images.admin.scope.${item}`)}
+              <span className={active ? "text-white/70" : "text-neutral-400"}>{count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20">
           <i className="ri-image-line text-5xl text-neutral-300 dark:text-neutral-600" />
-          <p className="mt-4 text-sm t-secondary">{t("images.admin.no_images")}</p>
+          <p className="mt-4 text-sm t-secondary">
+            {images.length === 0
+              ? t("images.admin.no_images")
+              : t("images.admin.no_images_in_scope", { scope: t(`images.admin.scope.${scope}`) })}
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {images.map(img => (
+          {filtered.map(img => (
             <div
               key={img.key}
               className={`group relative overflow-hidden rounded-2xl border ${
@@ -255,6 +417,31 @@ export function ImagesAdminPage() {
                 <p className="truncate text-xs font-medium t-primary" title={img.fileName}>
                   {img.fileName}
                 </p>
+
+                {/* 这张图到底在哪儿用着 —— 没有这一行，文件名只是一串 sha1，看不懂 */}
+                <div className="mt-1.5">
+                  {(() => {
+                    const badge = summarizeUsage((key, options) => String(t(key, options)), img.usage);
+                    return (
+                      <span
+                        className={`inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${badge.className}`}
+                        title={img.usage.map(u => u.label).join("\n")}
+                      >
+                        <i className={`${badge.icon} text-[10px]`} aria-hidden="true" />
+                        <span className="truncate">{badge.text}</span>
+                        {img.usage.length > 1 ? <span className="opacity-70">+{img.usage.length - 1}</span> : null}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                {/* 谁传的：新图有对象元数据，老图（2026-12 之前）一律显示未记录 */}
+                <p className="mt-1 truncate text-[10px] text-neutral-400">
+                  {img.uploader
+                    ? t("images.admin.uploaded_by", { name: img.uploader.username })
+                    : t("images.admin.uploader_unknown")}
+                </p>
+
                 <div className="mt-2 flex items-center justify-between">
                   <div className="flex flex-col gap-0.5">
                     <span className="text-[11px] text-neutral-400">{formatSize(img.size)}</span>

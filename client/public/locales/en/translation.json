@@ -429,7 +429,26 @@
       "cleanup_running": "Cleaning…",
       "cleanup_confirm": "This deletes every image that nothing references any more. Deleted images cannot be recovered. Continue?",
       "cleanup_result": "Deleted {{deleted}}, kept {{kept}}, freed {{size}}",
-      "cleanup_nothing": "Nothing to clean up (all {{kept}} images are in use)"
+      "cleanup_nothing": "Nothing to clean up (all {{kept}} images are in use)",
+      "unused_hint": "{{count}} of them are not referenced anywhere",
+      "uploaded_by": "Uploaded by {{name}}",
+      "uploader_unknown": "Uploader not recorded (old image)",
+      "no_images_in_scope": "No images under \"{{scope}}\"",
+      "scope": {
+        "all": "All",
+        "used": "In use",
+        "avatar": "Avatars",
+        "feed": "Post images",
+        "unused": "Unused"
+      },
+      "usage_unused": "Not referenced anywhere",
+      "usage_user_avatar": "Avatar of {{name}}",
+      "usage_site_avatar": "Site avatar",
+      "usage_friend_avatar": "Avatar of friend {{name}}",
+      "usage_feed": "Post: {{title}}",
+      "usage_feed_draft": "Draft: {{title}}",
+      "usage_moment": "Image in a moment",
+      "usage_comment": "Image in a comment"
     }
   },
   "login": {

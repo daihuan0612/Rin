@@ -15,6 +15,11 @@ type ImageUploadInputProps = {
   disabled?: boolean;
   shape?: "rounded" | "circle";
   maxFileSize?: number;
+  /**
+   * 这张图是干什么用的。会写进存储对象的元数据，
+   * 后台图片库据此标注"个人头像 / 文章配图 / 其它"。
+   */
+  purpose?: "avatar" | "feed" | "other";
 };
 
 export function ImageUploadInput({
@@ -25,6 +30,7 @@ export function ImageUploadInput({
   disabled = false,
   shape = "rounded",
   maxFileSize = DEFAULT_IMAGE_MAX_FILE_SIZE,
+  purpose = "avatar",
 }: ImageUploadInputProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -50,7 +56,7 @@ export function ImageUploadInput({
 
     setUploading(true);
     try {
-      const result = await uploadImageFile(file);
+      const result = await uploadImageFile(file, purpose);
       onChange(result.url);
     } catch (error) {
       showError(error instanceof Error ? error.message : t("upload.failed"));

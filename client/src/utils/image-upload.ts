@@ -291,9 +291,12 @@ export async function enrichMarkdownImageMetadata(content: string): Promise<Mark
   };
 }
 
-export async function uploadImageFile(file: File): Promise<UploadedImageResult> {
+export async function uploadImageFile(
+  file: File,
+  purpose: "avatar" | "feed" | "other" = "other",
+): Promise<UploadedImageResult> {
   const [uploadResult, metadataResult] = await Promise.allSettled([
-    client.storage.upload(file, file.name),
+    client.storage.upload(file, file.name, purpose),
     generateImageMetadata(file),
   ]);
 

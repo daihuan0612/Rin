@@ -997,7 +997,26 @@
       "cleanup_running": "清理中…",
       "cleanup_confirm": "清理会删除全站没有任何引用的图片，删掉就找不回来了。继续吗？",
       "cleanup_result": "已删除 {{deleted}} 张，保留 {{kept}} 张，释放 {{size}}",
-      "cleanup_nothing": "没有可清理的图片（{{kept}} 张都在用）"
+      "cleanup_nothing": "没有可清理的图片（{{kept}} 张都在用）",
+      "unused_hint": "其中 {{count}} 张没有任何地方引用",
+      "uploaded_by": "由 {{name}} 上传",
+      "uploader_unknown": "上传者未记录（老图）",
+      "no_images_in_scope": "「{{scope}}」下没有图片",
+      "scope": {
+        "all": "全部",
+        "used": "已使用",
+        "avatar": "头像",
+        "feed": "文章配图",
+        "unused": "未使用"
+      },
+      "usage_unused": "没有任何地方引用",
+      "usage_user_avatar": "{{name}} 的头像",
+      "usage_site_avatar": "站点头像",
+      "usage_friend_avatar": "友链 {{name}} 的头像",
+      "usage_feed": "文章：{{title}}",
+      "usage_feed_draft": "草稿：{{title}}",
+      "usage_moment": "时刻里的配图",
+      "usage_comment": "评论里的图"
     }
   }
 }
