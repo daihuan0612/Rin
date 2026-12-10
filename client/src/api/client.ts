@@ -99,6 +99,97 @@ export interface QueueTaskActionResponse {
   success: boolean;
 }
 
+/** 外链体检：单条链接的检测结论 */
+export type FeedLinkHealthStatus = "unchecked" | "ok" | "broken" | "warning" | "ignored";
+
+export interface BrokenLinkItem {
+  id: number;
+  url: string;
+  host: string;
+  kind: string;
+  status: FeedLinkHealthStatus;
+  httpStatus: number | null;
+  error: string;
+  finalUrl: string;
+  /** 连续"还没通过"的次数：5xx / 网络错误累计 3 次才升级成 broken */
+  failStreak: number;
+  checkedAt: string | null;
+}
+
+export interface BrokenLinkFeedGroup {
+  feedId: number;
+  title: string | null;
+  alias: string | null;
+  draft: boolean;
+  listed: boolean;
+  counts: {
+    total: number;
+    ok: number;
+    broken: number;
+    warning: number;
+    unchecked: number;
+    ignored: number;
+  };
+  links: BrokenLinkItem[];
+  checkedAt: string | null;
+}
+
+export interface BrokenLinksResponse {
+  generatedAt: string;
+  settings: {
+    enable: boolean;
+    batchSize: number;
+    timeoutMs: number;
+    includeImages: boolean;
+    /** 是否已经登记过"自己的域名"（没登记时后端只索引不探测） */
+    selfHostsKnown: boolean;
+  };
+  summary: {
+    total: number;
+    ok: number;
+    broken: number;
+    warning: number;
+    unchecked: number;
+    ignored: number;
+    feeds: number;
+    feedsWithBroken: number;
+  };
+  groups: BrokenLinkFeedGroup[];
+}
+
+export type BrokenLinksScope = "broken" | "problems" | "all" | "ignored";
+
+export interface BrokenLinkScanResponse {
+  indexed: { scanned: number; added: number; removed: number; truncated: number };
+  checked: number;
+  ok: number;
+  broken: number;
+  warning: number;
+  remaining: number;
+  /** 本轮因为 subrequest 预算耗尽提前收手（免费版常见，下轮继续，不是错误） */
+  budgetStopped: boolean;
+}
+
+export interface BrokenLinkReindexResponse {
+  scanned: number;
+  added: number;
+  removed: number;
+  /** 还有多少篇没重建（后端按批处理，大于 0 就再调一次） */
+  remaining: number;
+}
+
+export interface BrokenLinkCheckResponse {
+  status: FeedLinkHealthStatus;
+  httpStatus: number | null;
+  error: string;
+  finalUrl: string;
+}
+
+export interface BrokenLinkIgnoreResponse {
+  success: boolean;
+  ignored: boolean;
+}
+
 export interface CompatTasksResponse {
   generatedAt: string;
   aiSummary: {
@@ -592,6 +683,48 @@ class ConfigAPI {
 }
 
 /**
+ * BrokenLink API methods（外链体检）
+ */
+class BrokenLinkAPI {
+  constructor(private http: HttpClient) {}
+
+  // GET /api/config/broken-links?scope=broken|problems|all|ignored
+  // 默认 broken：403/5xx 那堆"待确认"混进来会让"要修几条"这个数字不可信
+  async report(scope: BrokenLinksScope = "broken"): Promise<ApiResponse<BrokenLinksResponse>> {
+    return this.http.get<BrokenLinksResponse>(`/api/config/broken-links?scope=${scope}`);
+  }
+
+  // POST /api/config/broken-links/scan —— 先把改过的文章建索引，再探一批链接
+  async scan(limit?: number): Promise<ApiResponse<BrokenLinkScanResponse>> {
+    return this.http.post<BrokenLinkScanResponse>(
+      "/api/config/broken-links/scan",
+      limit ? { limit } : {},
+    );
+  }
+
+  // POST /api/config/broken-links/reindex —— 全量重建索引（不动已有检测结论）
+  async reindex(): Promise<ApiResponse<BrokenLinkReindexResponse>> {
+    return this.http.post<BrokenLinkReindexResponse>("/api/config/broken-links/reindex", {});
+  }
+
+  // POST /api/config/broken-links/links/:id/check —— 单条立刻重测
+  async recheck(linkId: number): Promise<ApiResponse<BrokenLinkCheckResponse>> {
+    return this.http.post<BrokenLinkCheckResponse>(
+      `/api/config/broken-links/links/${linkId}/check`,
+      {},
+    );
+  }
+
+  // POST /api/config/broken-links/links/:id/ignore —— 人工忽略这一条（误报申诉通道）
+  async setIgnored(linkId: number, ignored = true): Promise<ApiResponse<BrokenLinkIgnoreResponse>> {
+    return this.http.post<BrokenLinkIgnoreResponse>(
+      `/api/config/broken-links/links/${linkId}/ignore`,
+      { ignored },
+    );
+  }
+}
+
+/**
  * AI Config API methods (deprecated, use ConfigAPI instead)
  * @deprecated AI config is now part of server config. Use client.config.get('server') and client.config.update('server', {...}) instead.
  */
@@ -719,6 +852,7 @@ export class ApiClient {
   friend: FriendAPI;
   moments: MomentsAPI;
   config: ConfigAPI;
+  brokenLinks: BrokenLinkAPI;
   aiConfig: AIConfigAPI;
   storage: StorageAPI;
   search: SearchAPI;
@@ -735,6 +869,7 @@ export class ApiClient {
     this.friend = new FriendAPI(this.http);
     this.moments = new MomentsAPI(this.http);
     this.config = new ConfigAPI(this.http);
+    this.brokenLinks = new BrokenLinkAPI(this.http);
     this.aiConfig = new AIConfigAPI(this.http);
     this.storage = new StorageAPI(this.http);
     this.search = new SearchAPI(this.http);

@@ -16,6 +16,7 @@ import {
 } from "./config-helpers";
 import { buildHealthCheckResponse } from "./config-health";
 import { buildQueueStatusResponse, deleteQueueStatusTask, retryQueueStatusTask } from "./config-queue-status";
+import { registerBrokenLinkRoutes } from "./broken-links";
 import { profileAsync } from "../core/server-timing";
 import {
     applyBlurhashCompatUpdate,
@@ -209,6 +210,9 @@ export function ConfigService(): Hono {
 
         return c.json(await wrapTime(c, 'queue_status', buildQueueStatusResponse(db, env)));
     });
+
+    // 外链体检（/config/broken-links/*）：必须在下面的 `/:type` 之前注册，否则会被当成 type
+    registerBrokenLinkRoutes(app as unknown as Hono);
 
     app.get('/compat-tasks', async (c: AppContext) => {
         const admin = c.get('admin');

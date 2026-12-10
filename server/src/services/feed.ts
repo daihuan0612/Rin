@@ -10,6 +10,13 @@ import { deleteOrphanImagesFromText } from "../utils/feed-images";
 import { makeSummary, stripMarkdown } from "../utils/markdown";
 import { parsePageParam } from "../utils/pagination";
 import { syncFeedAISummaryQueueState } from "./feed-ai-summary";
+import {
+    isFeedLinkTableMissing,
+    rememberSelfHost,
+    resolveFeedLinkSettings,
+    syncFeedLinks,
+    warnMissingFeedLinkTableOnce,
+} from "./broken-links";
 import { bindTagToPost } from "./tag";
 import { clearFeedCache } from "./clear-feed-cache";
 export { clearFeedCache } from "./clear-feed-cache";
@@ -74,6 +81,44 @@ async function purgeCdnForFeed(env: any, host: string, id: number, alias: string
         paths.push(buildApiUrl(host, `/feed/${alias}`));
     }
     await purgeCache(env, paths);
+}
+
+/**
+ * 正文变了就顺手更新"外链体检"的索引（让新链接立刻进检测队列、删掉的链接从报告里消失）。
+ *
+ * 这里出问题**绝不能影响文章本身存没存上** —— 体检是附加功能，
+ * 索引失败最多是这批链接晚一轮被发现，不会丢数据。
+ * 同时把本次请求的 host 记成"自己的域名"：Worker fetch 自己的域名必失败，
+ * 不记下来的话，正文里指向自己站点的绝对链接会被当成死链。
+ *
+ * 用 `waitUntil` 而不是 `await`：一篇文章 40 条外链要跑几次 DB 往返，
+ * 同步等它做完等于让"点保存"多等几百毫秒 —— 写作体验是核心，体检不该插在这里。
+ */
+async function indexFeedLinksForHealth(c: any, feedId: number, content: string | undefined) {
+    if (content === undefined) return;
+
+    const task = (async () => {
+        try {
+            const serverConfig = c.get('serverConfig');
+            await rememberSelfHost(serverConfig, c.req.header('host'));
+            const settings = await resolveFeedLinkSettings(serverConfig);
+            await syncFeedLinks(c.get('db'), feedId, content, settings);
+        } catch (error) {
+            // 升级了代码但没跑迁移时，别每存一篇文章就刷一条红色错误 —— 功能静默缺席即可
+            if (isFeedLinkTableMissing(error)) {
+                warnMissingFeedLinkTableOnce('post-save indexing');
+                return;
+            }
+            console.error('feed link index failed:', error);
+        }
+    })();
+
+    try {
+        c.executionCtx.waitUntil(task);
+    } catch {
+        // 没有 executionCtx 的场合（单测、非 Worker 运行时）→ 至少把活儿干完，别变成浮空 Promise
+        await task;
+    }
 }
 
 export function FeedService(): Hono<{
@@ -247,6 +292,7 @@ export function FeedService(): Hono<{
         }).returning({ insertedId: feeds.id }));
 
         await profileAsync(c, 'feed_create_tags', () => bindTagToPost(db, result[0].insertedId, tags));
+        await indexFeedLinksForHealth(c, result[0].insertedId, content);
         await profileAsync(c, 'feed_create_ai_queue', () => syncFeedAISummaryQueueState(db, serverConfig, env, result[0].insertedId, {
             draft: Boolean(draft),
             updatedAt: date,
@@ -545,6 +591,9 @@ export function FeedService(): Hono<{
         if (tags) {
             await profileAsync(c, 'feed_update_tags', () => bindTagToPost(db, id_num, tags));
         }
+
+        // 只改标题/置顶时正文没变，索引就不必重算
+        await indexFeedLinksForHealth(c, id_num, content);
 
         if (shouldQueueAISummary || isDraft || aiToggleChanged) {
             await profileAsync(c, 'feed_update_ai_queue', () => syncFeedAISummaryQueueState(db, serverConfig, env, id_num, {

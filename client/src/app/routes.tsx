@@ -74,6 +74,7 @@ const SettingsLazy = lazyWithRetry(() => import("../page/settings").then((m) => 
 const HealthPageLazy = lazyWithRetry(() => import("../page/health").then((m) => ({ default: m.HealthPage })));
 const QueueStatusPageLazy = lazyWithRetry(() => import("../page/queue-status").then((m) => ({ default: m.QueueStatusPage })));
 const CompatTasksPageLazy = lazyWithRetry(() => import("../page/compat-tasks").then((m) => ({ default: m.CompatTasksPage })));
+const BrokenLinksPageLazy = lazyWithRetry(() => import("../page/broken-links").then((m) => ({ default: m.BrokenLinksPage })));
 const WritingPageLazy = lazyWithRetry(() => import("../page/writing").then((m) => ({ default: m.WritingPage })));
 const CommentsAdminPageLazy = lazyWithRetry(() => import("../page/comments-admin").then((m) => ({ default: m.CommentsAdminPage })));
 const ImagesAdminPageLazy = lazyWithRetry(() => import("../page/images-admin").then((m) => ({ default: m.ImagesAdminPage })));
@@ -131,6 +132,10 @@ export function AppRoutes() {
 
       <AdminRoute path="/admin/compat-tasks" requirePermission title={t("compat_tasks.title")} description={t("admin.compat_tasks_description")}>
         <CompatTasksPageLazy />
+      </AdminRoute>
+
+      <AdminRoute path="/admin/broken-links" requirePermission title={t("broken_links.title")} description={t("admin.broken_links_description")}>
+        <BrokenLinksPageLazy />
       </AdminRoute>
 
       <AdminRoute path="/admin/writing" requirePermission title={t("writing")} description={t("admin.writing_description")}>

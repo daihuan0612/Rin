@@ -120,6 +120,38 @@ export const hashtags = sqliteTable("hashtags", {
     updatedAt: updated_at,
 });
 
+/**
+ * 帖子里的外链（"外链体检"用）。
+ *
+ * 一篇帖子里可以有几十个链接，所以链接级状态单独存一行：`status` 是最近一次的探测结论，
+ * `checked_at` 用来做"最久没测的先测"的轮转，`feed_id` 让报告能直接指回是哪篇帖子。
+ *
+ * status 取值：
+ *   - `unchecked` 还没测过（新链接 / 刚重建索引）
+ *   - `ok`        200 之类，活着
+ *   - `broken`    404 / 410 / DNS 挂了 / 连接超时 —— 基本可以判定链接已死
+ *   - `warning`   403 / 429 / 5xx / 反爬拦截 —— 需要人看一眼，不算确定死链
+ */
+export const feedLinks = sqliteTable("feed_links", {
+    id: integer("id").primaryKey(),
+    feedId: integer("feed_id").references(() => feeds.id, { onDelete: 'cascade' }).notNull(),
+    url: text("url").notNull(),
+    /** 规范化 URL 的双 32 位 hash：(feed_id, url_hash) 唯一，避免超长 URL 建索引 */
+    urlHash: text("url_hash").default("").notNull(),
+    host: text("host").default("").notNull(),
+    /** link | image */
+    kind: text("kind").default("link").notNull(),
+    status: text("status").default("unchecked").notNull(),
+    httpStatus: integer("http_status"),
+    error: text("error").default("").notNull(),
+    finalUrl: text("final_url").default("").notNull(),
+    /** 连续"还没通过"的次数：网络错误 / 5xx 累计到 3 次才升级成 broken，避免抖动被当成死链 */
+    failStreak: integer("fail_streak").default(0).notNull(),
+    checkedAt: integer("checked_at", { mode: 'timestamp' }),
+    createdAt: created_at,
+    updatedAt: updated_at,
+});
+
 export const feedHashtags = sqliteTable("feed_hashtags", {
     feedId: integer("feed_id").references(() => feeds.id, { onDelete: 'cascade' }).notNull(),
     hashtagId: integer("hashtag_id").references(() => hashtags.id, { onDelete: 'cascade' }).notNull(),
@@ -146,6 +178,14 @@ export const feedsRelations = relations(feeds, ({ many, one }) => ({
         references: [users.id],
     }),
     comments: many(comments),
+    links: many(feedLinks),
+}));
+
+export const feedLinksRelations = relations(feedLinks, ({ one }) => ({
+    feed: one(feeds, {
+        fields: [feedLinks.feedId],
+        references: [feeds.id],
+    }),
 }));
 
 export const momentsRelations = relations(moments, ({ one }) => ({
