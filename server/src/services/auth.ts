@@ -176,17 +176,22 @@ export function PasswordAuthService(): Hono<{
             return new ForbiddenError(message);
         };
 
+        // 管理员登录：env 的 ADMIN_USERNAME（登录名）和用户在个人资料里设的昵称都认，
+        // 但密码只认 env 的 ADMIN_PASSWORD —— 昵称只用来认人 / 展示，不是凭据。
+        const adminRow = await profileAsync(c, 'auth_admin_lookup', () => db.query.users.findFirst({
+            where: eq(users.openid, "admin")
+        }));
+        const isAdminLogin = username === adminUsername || adminRow?.username === username;
+
         // Check if this is the admin login
-        if (username === adminUsername) {
+        if (isAdminLogin) {
             // 管理员是 env 里的密码，直接比明文；库里那份哈希只是给"普通用户登录"路径用的缓存
             if (!timingSafeEqual(password, adminPassword)) {
                 throw await fail('Invalid credentials');
             }
 
             // Find or create admin user
-            let user = await profileAsync(c, 'auth_admin_lookup', () => db.query.users.findFirst({ 
-                where: eq(users.openid, "admin") 
-            }));
+            let user = adminRow;
 
             if (!user) {
                 // Create admin user if not exists
@@ -212,13 +217,13 @@ export function PasswordAuthService(): Hono<{
                 throw new InternalServerError('Failed to get admin user');
             }
 
-            // env 里的密码改了、或者库里还是老的 SHA-256，就在这里同步一次
-            if (needsRehash(user.password) || user.username !== adminUsername) {
-                const nextHash = needsRehash(user.password)
-                    ? await hashPassword(adminPassword)
-                    : user.password;
+            // 库里还是老的无盐 SHA-256 就顺手升级一次。
+            // ⚠️ 只动 password，别把 username 写回 ADMIN_USERNAME —— 那是展示用的昵称，
+            //    写回去等于每次登录都把用户自己设的昵称冲掉（"改了好几次又变回登录名"的根因）。
+            if (needsRehash(user.password)) {
+                const nextHash = await hashPassword(adminPassword);
                 await profileAsync(c, 'auth_admin_sync', () => db.update(users)
-                    .set({ password: nextHash, username: adminUsername })
+                    .set({ password: nextHash })
                     .where(eq(users.id, user.id)));
             }
 
@@ -334,6 +339,11 @@ export function PasswordAuthService(): Hono<{
 
         if (!/^[\w\u4e00-\u9fa5]{2,20}$/u.test(username)) {
             throw new BadRequestError('Invalid username');
+        }
+        // 管理员的登录名是登录入口（见 /login 的 isAdminLogin）：注册用户不能占用它，
+        // 否则这个号每次登录都会被当成管理员，拿 env 密码去比，永远进不来。
+        if (username === c.env.ADMIN_USERNAME) {
+            throw new BadRequestError('Username already taken');
         }
         if (password.length < 6 || password.length > 72) {
             throw new BadRequestError('Invalid password');

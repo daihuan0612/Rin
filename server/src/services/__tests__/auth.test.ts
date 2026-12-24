@@ -112,6 +112,40 @@ describe("PasswordAuthService", () => {
       expect(dbResult[0].permission).toBe(1);
     });
 
+    it("管理员改过昵称后，用登录名登录不能把昵称冲回 ADMIN_USERNAME", async () => {
+      // 首次登录建好管理员
+      await api.auth.login({ username: "admin", password: "admin123" });
+      // 个人资料页改的"昵称"写的也是 users.username
+      sqlite.prepare("UPDATE users SET username = ? WHERE openid = 'admin'").run("老王");
+
+      const again = await api.auth.login({ username: "admin", password: "admin123" });
+      expect(again.error).toBeUndefined();
+      expect(again.data?.success).toBe(true);
+      expect(again.data?.user.username).toBe("老王");
+
+      const row = sqlite.prepare("SELECT username FROM users WHERE openid = 'admin'").get() as any;
+      expect(row.username).toBe("老王");
+    });
+
+    it("管理员改过昵称后，昵称也能登录，而且只认 env 里的 ADMIN_PASSWORD", async () => {
+      await api.auth.login({ username: "admin", password: "admin123" });
+      sqlite.prepare("UPDATE users SET username = ? WHERE openid = 'admin'").run("老王");
+
+      const byNickname = await api.auth.login({ username: "老王", password: "admin123" });
+      expect(byNickname.error).toBeUndefined();
+      expect(byNickname.data?.user.username).toBe("老王");
+      expect(byNickname.data?.user.permission).toBe(true);
+
+      // env 里的管理员密码改了：旧密码就算从"昵称"这条路走也进不来
+      (env as any).ADMIN_PASSWORD = "new-admin-pass";
+      const stale = await api.auth.login({ username: "老王", password: "admin123" });
+      expect(stale.error?.status).toBe(403);
+
+      const fresh = await api.auth.login({ username: "老王", password: "new-admin-pass" });
+      expect(fresh.error).toBeUndefined();
+      expect(fresh.data?.user.permission).toBe(true);
+    });
+
     it("should reject invalid admin password", async () => {
       const result = await api.auth.login({
         username: "admin",

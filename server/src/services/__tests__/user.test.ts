@@ -13,7 +13,7 @@ describe('UserService', () => {
     let app: Hono<{ Bindings: Env; Variables: Variables }>;
 
     beforeEach(async () => {
-        const ctx = await setupTestApp(UserService);
+        const ctx = await setupTestApp(UserService, { ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'admin123' });
         db = ctx.db;
         sqlite = ctx.sqlite;
         env = ctx.env;
@@ -124,6 +124,70 @@ describe('UserService', () => {
             
             const dbResult = sqlite.prepare(`SELECT avatar FROM users WHERE id = 1`).all() as any[];
             expect(dbResult[0]?.avatar).toBe('https://new-avatar.png');
+        });
+
+        it('改昵称不能占用别的账号的用户名', async () => {
+            const res = await app.request('/profile', {
+                method: 'PUT',
+                headers: {
+                    'Authorization': 'Bearer mock_token_1',
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ username: 'admin' }),
+            }, env);
+
+            expect(res.status).toBe(400);
+
+            const dbResult = sqlite.prepare(`SELECT username FROM users WHERE id = 1`).get() as any;
+            expect(dbResult.username).toBe('user1');
+        });
+
+        it('普通用户改昵称不能占用管理员登录名（管理员昵称已改掉时也一样）', async () => {
+            // 管理员把昵称改掉：users 表里就没有 username='admin' 这一行了
+            sqlite.prepare("UPDATE users SET username = '站长' WHERE id = 2").run();
+
+            const res = await app.request('/profile', {
+                method: 'PUT',
+                headers: {
+                    'Authorization': 'Bearer mock_token_1',
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ username: 'admin' }),
+            }, env);
+
+            expect(res.status).toBe(400);
+            const dbResult = sqlite.prepare(`SELECT username FROM users WHERE id = 1`).get() as any;
+            expect(dbResult.username).toBe('user1');
+        });
+
+        it('管理员改昵称也不能占用普通用户已有的用户名', async () => {
+            const res = await app.request('/profile', {
+                method: 'PUT',
+                headers: {
+                    'Authorization': 'Bearer mock_token_2',
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ username: 'user1' }),
+            }, env);
+
+            expect(res.status).toBe(400);
+            const dbResult = sqlite.prepare(`SELECT username FROM users WHERE id = 2`).get() as any;
+            expect(dbResult.username).toBe('admin');
+        });
+
+        it('昵称不是字符串（包括 0 / false / null）⇒ 400，不抛 500', async () => {
+            for (const bad of [123, 0, false, null, ['x'], { a: 1 }]) {
+                const res = await app.request('/profile', {
+                    method: 'PUT',
+                    headers: {
+                        'Authorization': 'Bearer mock_token_1',
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ username: bad, avatar: 'https://new-avatar.png' }),
+                }, env);
+
+                expect(res.status).toBe(400);
+            }
         });
 
         it('should require authentication', async () => {

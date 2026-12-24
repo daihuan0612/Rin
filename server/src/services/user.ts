@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { deleteCookie } from "hono/cookie";
 import type { AppContext } from "../core/hono-types";
 import { profileAsync } from "../core/server-timing";
@@ -65,15 +65,43 @@ export function UserService(): Hono {
             throw new ForbiddenError('Authentication required');
         }
 
-        const { username, avatar } = body as { username?: string; avatar?: string };
+        const { username, avatar } = body as { username?: unknown; avatar?: unknown };
+        const updateData: { username?: string; avatar?: string } = {};
 
-        if (!username && !avatar) {
-            throw new BadRequestError('At least one field (username or avatar) is required');
+        // 按"字段有没有出现"判断，而不是 truthy：username 传 0 / false / null 也要当类型非法拒掉
+        if (username !== undefined) {
+            if (typeof username !== 'string') {
+                throw new BadRequestError('Invalid username');
+            }
+            const nextUsername = username.trim();
+            if (!nextUsername) {
+                throw new BadRequestError('Username cannot be empty');
+            }
+            // 管理员的登录名（env 的 ADMIN_USERNAME）是登录入口，普通账号不能占用它 ——
+            // 管理员把昵称改掉以后，这个登录名在 users 表里可能查不到，所以单独挡一道。
+            if (!c.get('admin') && nextUsername === c.env.ADMIN_USERNAME) {
+                throw new BadRequestError('Username already taken');
+            }
+            // 昵称就是显示用的用户名：不能跟别的账号重名，否则登录时认不出是谁
+            const taken = await profileAsync(c, 'user_profile_username_taken', () =>
+                db.query.users.findFirst({ where: and(eq(users.username, nextUsername), ne(users.id, uid)) })
+            );
+            if (taken) {
+                throw new BadRequestError('Username already taken');
+            }
+            updateData.username = nextUsername;
         }
 
-        const updateData: { username?: string; avatar?: string } = {};
-        if (username) updateData.username = username;
-        if (avatar) updateData.avatar = avatar;
+        if (avatar !== undefined && avatar !== null && avatar !== '') {
+            if (typeof avatar !== 'string') {
+                throw new BadRequestError('Invalid avatar');
+            }
+            updateData.avatar = avatar;
+        }
+
+        if (Object.keys(updateData).length === 0) {
+            throw new BadRequestError('At least one field (username or avatar) is required');
+        }
 
         await profileAsync(c, 'user_profile_update', () => db.update(users).set(updateData).where(eq(users.id, uid)));
 

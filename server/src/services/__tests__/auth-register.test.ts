@@ -151,6 +151,16 @@ describe('邀请码注册', () => {
         expect(invite.used_by).toBeNull(); // 失败不该把码吃掉
     });
 
+    it('不能注册成管理员的登录名（否则登录时永远被当成管理员入口），码不消耗', async () => {
+        makeInvite('JJJJ-LLLL');
+
+        const res = await register({ username: 'admin', password: 'secret123', invite: 'JJJJ-LLLL' });
+        expect(res.status).toBe(400);
+
+        const invite = sqlite.prepare("SELECT used_by FROM invite_codes WHERE code = 'JJJJ-LLLL'").get() as any;
+        expect(invite.used_by).toBeNull();
+    });
+
     it('账号被停用后不能登录', async () => {
         makeInvite('LLLL-MMMM');
         await register({ username: 'banned', password: 'secret123', invite: 'LLLL-MMMM' });
